@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, sans-serif; font-size: 14px; background: #f5f5f5; color: #111; padding: 16px; }
+h1 { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.filter-btn { font-size: 11px; padding: 4px 10px; border-radius: 20px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+.filter-btn.active { background: #111; color: #fff; border-color: #111; }
+.section { margin-bottom: 20px; }
+.section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #666; margin-bottom: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; }
+.item { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; border: 1px solid #e0e0e0; border-radius: 6px; padding: 8px 10px; }
+.item-left { min-width: 0; flex: 1; }
+.val { font-family: monospace; font-size: 13px; white-space: pre; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 200px; }
+.lbl { font-size: 11px; color: #888; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 200px; }
+.copy-btn { flex-shrink: 0; font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid #ccc; background: #fff; cursor: pointer; color: #444; }
+.copy-btn:hover { background: #f0f0f0; }
+.copy-btn.ok { color: #2a9d5c; border-color: #2a9d5c; }
+</style>
+</head>
+<body>
+<h1>Form validation test strings</h1>
+<div class="filters" id="filters"></div>
+<div id="content"></div>
+<script>
+// Helper: build string from char codes to avoid parser interference
+function s(...codes) { return codes.map(c => String.fromCharCode(c)).join(''); }
+
+const lt = s(60), gt = s(62), dq = s(34), sq = s(39);
+
+const SECTIONS = [
+  { cat: "Positive integers", items: [
+    ["1", "minimal positive integer"],
+    ["42", "typical integer"],
+    ["999999", "large integer"],
+    ["2147483647", "INT32 max"],
+    ["2147483648", "INT32 max + 1 (overflow)"],
+    ["9999999999999", "beyond INT64 range"],
+  ]},
+  { cat: "Negative integers", items: [
+    ["-1", "negative one"],
+    ["-42", "typical negative"],
+    ["-999999", "large negative"],
+    ["-2147483648", "INT32 min"],
+    ["-2147483649", "INT32 min - 1 (overflow)"],
+  ]},
+  { cat: "Zero & near-zero", items: [
+    ["0", "zero"],
+    ["00", "leading zero"],
+    ["007", "multiple leading zeros"],
+    ["+0", "positive zero"],
+    ["-0", "negative zero"],
+    ["0.000001", "very small decimal"],
+  ]},
+  { cat: "Decimals", items: [
+    ["0.1", "simple decimal"],
+    ["1.0", "integer-valued float"],
+    ["3.14159", "pi-ish"],
+    ["1.23e10", "scientific notation"],
+    ["1,234.56", "locale-formatted (EN)"],
+    ["1.234,56", "locale-formatted (EU)"],
+    [".", "lone decimal point"],
+    ["1.", "trailing decimal"],
+    [".5", "leading decimal"],
+  ]},
+  { cat: "Boundary / edge numbers", items: [
+    ["+1", "explicit plus sign"],
+    ["--1", "double negative"],
+    ["1-1", "minus mid-string"],
+    ["Infinity", "JS Infinity keyword"],
+    ["-Infinity", "negative Infinity"],
+    ["NaN", "JS NaN keyword"],
+    ["1e999", "exponent overflow"],
+    ["0x1F", "hex notation"],
+    ["0b1010", "binary notation"],
+    ["0o17", "octal notation"],
+  ]},
+  { cat: "Alpha & text", items: [
+    ["a", "single char"],
+    ["abc", "simple lowercase"],
+    ["ABC", "uppercase"],
+    ["abc123", "alphanumeric"],
+    ["hello world", "space in value"],
+    ["  leading space", "leading whitespace"],
+    ["trailing space  ", "trailing whitespace"],
+    ["   ", "whitespace only"],
+    ["", "empty string"],
+  ]},
+  { cat: "Special characters", items: [
+    ["!@#$%^&*()", "common special chars"],
+    [dq + "double quotes" + dq, "double quotes"],
+    [sq + "single quotes" + sq, "single quotes"],
+    ["back\\slash", "backslash"],
+    ["for/ward/slash", "forward slashes"],
+    [lt + "tag" + gt, "angle brackets"],
+    ["a&b", "ampersand"],
+    ["tab\there", "tab character"],
+    ["line\nbreak", "newline"],
+  ]},
+  { cat: "Script injection", items: [
+    [lt+s(115,99,114,105,112,116)+gt+s(97,108,101,114,116)+"(1)"+lt+"/"+s(115,99,114,105,112,116)+gt, "basic XSS"],
+    [dq+gt+lt+s(105,109,103)+" src=x onerror="+s(97,108,101,114,116)+"(1)"+gt, "img onerror XSS"],
+    [sq+"; DROP TABLE steps; --", "SQL injection"],
+    ["{{ 7*7 }}", "template injection"],
+    ["${7*7}", "JS template literal"],
+    ["../../../etc/passwd", "path traversal"],
+    [s(106,97,118,97,115,99,114,105,112,116)+":"+s(97,108,101,114,116)+"(1)", "javascript: URI"],
+    [lt+"!--comment--"+gt, "HTML comment"],
+    [lt+s(105,102,114,97,109,101)+" src=x"+gt+lt+"/"+s(105,102,114,97,109,101)+gt, "iframe injection"],
+  ]},
+  { cat: "Unicode & i18n", items: [
+    ["\u65E5\u672C\u8A9E\u30C6\u30B9\u30C8", "Japanese (CJK)"],
+    ["\u0645\u0631\u062D\u0628\u0627", "Arabic (RTL)"],
+    ["\xDCn\xEFc\xF6d\xE9", "Latin with diacritics"],
+    ["emoji \uD83C\uDF89\uD83D\uDD25\uD83D\uDCAF", "emoji"],
+    ["\u200B\u200B", "zero-width spaces"],
+    ["caf\xE9", "precomposed \xE9 (U+00E9)"],
+    ["cafe\u0301", "decomposed e + combining accent"],
+    ["\uD835\uDD33\uD835\uDD22\uD835\uDD29\uD835\uDD29\uD835\uDD2C", "mathematical bold fraktur"],
+  ]},
+  { cat: "BiDi", items: [
+    ["Hello \u202Eevil", "RLO override mid-string"],
+    ["\u200Fhidden RTL mark", "leading RTL mark"],
+    ["user\u202Aname", "LRE embedding"],
+    ["safe\u2066injected\u2069text", "FSI/PDI isolate chars"],
+  ]},
+  { cat: "Upper ASCII / extended", items: [
+    ["\xBD \xBE \xBC", "fraction characters"],
+    ["\xA9 \xAE \u2122", "legal symbols"],
+    ["\xB0 \xB5 \xB6 \xA7", "typographic symbols"],
+    ["\xC0\xC1\xC2\xC3\xC4\xC5", "extended Latin A block"],
+    ["\xFF\xFE", "high-byte chars (255, 254)"],
+  ]},
+  { cat: "Long / overflow", items: [
+    ["A".repeat(255), "255 chars (common max)"],
+    ["A".repeat(256), "256 chars (max + 1)"],
+    ["A".repeat(1000), "1000 chars"],
+    ["word ".repeat(50).trim(), "50 words with spaces"],
+  ]},
+];
+
+let active = "All";
+
+function buildFilters() {
+  const row = document.getElementById("filters");
+  ["All", ...SECTIONS.map(s => s.cat)].forEach(cat => {
+    const btn = document.createElement("button");
+    btn.className = "filter-btn" + (cat === "All" ? " active" : "");
+    btn.textContent = cat;
+    btn.onclick = () => {
+      active = cat;
+      row.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      render();
+    };
+    row.appendChild(btn);
+  });
+}
+
+function render() {
+  const el = document.getElementById("content");
+  el.innerHTML = "";
+  SECTIONS.forEach(sec => {
+    if (active !== "All" && sec.cat !== active) return;
+    const wrap = document.createElement("div");
+    wrap.className = "section";
+    const title = document.createElement("div");
+    title.className = "section-title";
+    title.textContent = sec.cat;
+    wrap.appendChild(title);
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    sec.items.forEach(([v, lbl]) => {
+      const item = document.createElement("div");
+      item.className = "item";
+      const left = document.createElement("div");
+      left.className = "item-left";
+      const valEl = document.createElement("span");
+      valEl.className = "val";
+      valEl.title = v;
+      valEl.textContent = v.length > 32 ? v.slice(0, 29) + "..." : (v === "" ? "(empty)" : v);
+      const lblEl = document.createElement("span");
+      lblEl.className = "lbl";
+      lblEl.textContent = lbl;
+      left.appendChild(valEl);
+      left.appendChild(lblEl);
+      const btn = document.createElement("button");
+      btn.className = "copy-btn";
+      btn.textContent = "copy";
+      btn.onclick = () => {
+        navigator.clipboard.writeText(v).then(() => {
+          btn.textContent = "\u2713";
+          btn.classList.add("ok");
+          setTimeout(() => { btn.textContent = "copy"; btn.classList.remove("ok"); }, 1200);
+        });
+      };
+      item.appendChild(left);
+      item.appendChild(btn);
+      grid.appendChild(item);
+    });
+    wrap.appendChild(grid);
+    el.appendChild(wrap);
+  });
+}
+
+buildFilters();
+render();
+</script>
+</body>
+</html>
